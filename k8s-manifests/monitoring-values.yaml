@@ -13,20 +13,20 @@ alertmanager:
   alertmanagerSpec:
     externalUrl: "http://192.168.202.243:50031/alertmanager"
     routePrefix: "/alertmanager"
-  config:
-    global:
-      resolve_timeout: 5m
-    route:
-      group_by:
-        - alertname
-        - namespace
-        - pod
-      group_wait: 30s
-      group_interval: 5m
-      repeat_interval: 12h
-      receiver: discord
-    receivers:
-      - name: discord
-        webhook_configs:
-          - url: "XXXX"
-            send_resolved: true
+    config:
+      global:
+        resolve_timeout: 5m
+      route:
+        group_by:
+          - alertname
+          - namespace
+          - pod
+        group_wait: 30s
+        group_interval: 5m
+        repeat_interval: 12h
+        receiver: discord
+      receivers:
+        - name: discord
+          webhook_configs:
+            - url: "XXXX"
+              send_resolved: true
