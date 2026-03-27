@@ -413,9 +413,6 @@ def _move_within_area(vehicle: VehicleState, move_km: float) -> Tuple[float, flo
     # 그래도 안되면 현재 위치 유지
     return vehicle.latitude, vehicle.longitude
 
-    # 그래도 안되면 현재 위치 유지
-    return vehicle.latitude, vehicle.longitude  
-
 def simulate_trip_state(vehicle: VehicleState, dt: float) -> None:
     p = random.random()
     if vehicle.trip_state == "PARK":
@@ -645,7 +642,6 @@ async def stream_vehicle(vehicle_id: str) -> None:
             events = update_telemetry(vehicle, dt)
             payload = build_payload(vehicle, events)
             history_store[vehicle_id].append(payload)
-            vehicle.last_updated = now
 
             print(
                 f"[{payload['vehicle']['timestamp_utc']}] {vehicle_id} | {vehicle.trip_state:<5} | "
