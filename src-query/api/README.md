@@ -78,10 +78,31 @@ api/
 
 | Method | Path | 설명 |
 | :--- | :--- | :--- |
-| `GET` | `/api/vehicles/stream` | Server-Sent Events. 최초 스냅샷 1회 → 이후 `heartbeat_ms` 간격으로 증분(delta)/heartbeat 이벤트 push |
-| `WS` | `/api/vehicles/ws` | 위와 동일한 스냅샷+증분 로직을 WebSocket으로 제공 (1초 간격) |
+| `GET` | `/api/vehicles/stream` | Server-Sent Events (`text/event-stream`). 최초 `snapshot` 이벤트 1회 → 이후 폴링 주기마다 `delta`(변경 있음) 또는 `heartbeat`(변경 없음) 이벤트 push |
+| `WS` | `/api/vehicles/ws` | 동일한 스냅샷+증분 로직을 WebSocket으로 제공. 폴링 주기 1초 고정, 최초 연결 시 `subscribed` 이벤트 먼저 전송 |
 
-`stream`/`ws` 모두 위의 공통 쿼리 파라미터(필터)를 그대로 지원합니다.
+`stream`/`ws` 모두 위의 공통 쿼리 파라미터(필터)를 그대로 지원하며, `compact`/`summary` 기본값은 둘 다 `true`입니다.
+
+**`/api/vehicles/stream` 전용 파라미터:**
+
+| 파라미터 | 기본값 | 설명 |
+| :--- | :--- | :--- |
+| `heartbeat_ms` | `1000` | 폴링 주기(ms). 최소 500ms로 clamp됨 (`max(0.5, heartbeat_ms/1000)`초) |
+| `max_updates` | `1000` | 한 번의 `delta` 이벤트에 담을 최신 업데이트 개수 상한 (초과분은 잘라냄) |
+
+> `/api/vehicles/ws`(WebSocket)는 `heartbeat_ms`/`max_updates` 파라미터가 없습니다 — 폴링 주기가 1초로 고정되어 있고, `delta` 메시지에 업데이트 개수 캡도 없습니다(전체 전송).
+
+연결이 끊기면(`request.is_disconnected()`) SSE 제너레이터가 루프를 종료합니다. Ingress에는 SSE/WebSocket이 프록시 버퍼링에 막히지 않도록 `proxy-buffering: "off"`, `proxy-read-timeout`/`proxy-send-timeout: "3600"` 등이 이미 설정되어 있습니다 (`mobility-frontend/templates/ingress.yaml`).
+
+**메시지 `type` 필드 값** (SSE는 `data: {...}\n\n` 형식, WS는 JSON 텍스트 프레임):
+
+| `type` | 발생 시점 | 비고 |
+| :--- | :--- | :--- |
+| `subscribed` | WS 연결 직후 1회 | SSE에는 없음 |
+| `snapshot` | 연결 직후 1회 | 현재 필터 조건에 맞는 전체 스냅샷 |
+| `delta` | 변경분이 있을 때마다 | `updates` 배열 포함 |
+| `heartbeat` | 변경분이 없을 때마다 | 연결 유지용, `vehicles`/`updates` 없음 |
+| `error` | 스냅샷/증분 조회 중 예외 발생 시 | `message` 필드에 에러 내용 포함, 연결은 유지됨 |
 
 ### 단건/이력/재생
 
