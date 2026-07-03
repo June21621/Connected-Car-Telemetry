@@ -18,7 +18,7 @@ MongoDB  telemetry_history 컬렉션
 ## 기술 스택
 
 - Python 3.11
-- kafka-python 2.0.2, pymongo 4.6.1
+- kafka-python 2.3.0, pymongo 4.16.0
 
 ## 디렉토리 구조
 
@@ -35,7 +35,7 @@ consumer/
 1. Kafka 토픽 `car.telemetry.events` 구독 (**earliest** offset — 이력 전체 저장)
 2. `poll()`로 최대 `MONGO_BATCH_SIZE`건 배치 수집
 3. `created_at`, `_consumed_at` 타임스탬프 주입
-4. `insert_many()`로 MongoDB 일괄 저장
+4. `insert_many(..., ordered=False)`로 MongoDB 일괄 저장 (일부 문서 실패해도 나머지는 계속 삽입)
 5. 성공 시에만 Kafka offset `commit()` (최소 1회 보장)
 6. SIGTERM / SIGINT 수신 시 graceful shutdown
 
@@ -46,14 +46,16 @@ consumer/
 
 | 변수 | 기본값 | 설명 |
 | :--- | :--- | :--- |
-| `KAFKA_BROKERS` | `kafka-svc:9092` | Kafka 브로커 주소 |
+| `KAFKA_BROKERS` | `kafka-svc:9092` | Kafka 브로커 주소 (`KAFKA_BOOTSTRAP`도 fallback으로 지원) |
 | `KAFKA_TOPIC` | `car.telemetry.events` | 구독 토픽 |
-| `KAFKA_GROUP_ID` | `vehicle-mongo-saver` | 컨슈머 그룹 ID |
-| `MONGO_URI` | — | 인증 포함 MongoDB URI (**Secret 주입**) |
+| `KAFKA_GROUP_ID` | `vehicle-mongo-saver` | 컨슈머 그룹 ID. K8s에서는 ConfigMap의 `KAFKA_GROUP_ID_COMMAND`(`vehicle-command`)로 오버라이드됨 |
+| `MONGO_URI` | `mongodb://mongo-svc:27017` | 인증 포함 MongoDB URI (**Secret 주입**) |
 | `MONGO_DB` | `car_db` | 저장할 DB명 |
 | `MONGO_COLLECTION` | `telemetry_history` | 저장할 컬렉션명 |
 | `MONGO_BATCH_SIZE` | `500` | 한 번에 처리할 최대 메시지 수 |
-| `MONGO_TTL_DAYS` | `7` | TTL 인덱스 보관 기간 (일) |
+| `MONGO_TTL_DAYS` | `7` | TTL 인덱스 보관 기간 (일). `MONGO_TTL_MINUTES`가 0보다 크면 그 값이 우선 적용됨 |
+| `MONGO_TTL_MINUTES` | `0` | 분 단위 TTL (테스트용). 0이면 `MONGO_TTL_DAYS` 사용 |
+| `METRICS_PORT` | `9101` | Prometheus 메트릭 노출 포트 (`start_http_server`) |
 
 > `MONGO_URI`는 인증 정보가 포함되므로 반드시 **Kubernetes Secret**(`mobility-secret`)으로 주입해야 합니다.
 
@@ -93,3 +95,4 @@ docker run \
 | Deployment | `connected-car-command-consumer` |
 | replicas | 2 |
 | MONGO_URI | `mobility-secret` Secret에서 주입 |
+| Metrics | `:9101/metrics` (Prometheus) |

@@ -28,8 +28,8 @@
 ### secret-values.yaml 작성 예시
 
 ```yaml
-# secret-values.yaml  ← 절대 Git에 커밋 금지 (.gitignore에 등록됨)
-secret:
+# secret-values.yaml  ← 절대 Git에 커밋하지 않는다 (레포에 .gitignore 항목 없음, 파일 자체를 만들지 않는 방식으로 관리)
+secrets:
   mongoRootUsername: "admin"
   mongoRootPassword: "your_password"
   mongoUri: "mongodb://admin:your_password@mongo-svc:27017/car_db?authSource=admin"
@@ -39,14 +39,36 @@ secret:
 
 ### Helm 배포 시 적용 방법
 
+`k8s-manifests/`는 `mobility-infra` / `mobility-command` / `mobility-query` / `mobility-frontend`
+4개의 독립된 Helm 차트로 구성되어 있습니다. `mobility-secret`을 생성하는 `mobility-infra`를
+먼저 배포해야 하며, 나머지 3개 차트도 체크섬 계산을 위해 동일한 `secret-values.yaml`을
+`-f`로 함께 전달합니다. (자세한 내용은 [`secret-setup.md`](./secret-setup.md) 참고)
+
 ```bash
-helm upgrade --install mobility-app k8s-manifests/mobility-app \
+helm upgrade --install mobility-infra k8s-manifests/mobility-infra \
+  -n miniproject --create-namespace \
+  --atomic --cleanup-on-fail \
+  -f secret-values.yaml
+
+helm upgrade --install mobility-command k8s-manifests/mobility-command \
+  -n miniproject --create-namespace \
+  --atomic --cleanup-on-fail \
+  -f secret-values.yaml
+
+helm upgrade --install mobility-query k8s-manifests/mobility-query \
+  -n miniproject --create-namespace \
+  --atomic --cleanup-on-fail \
+  -f secret-values.yaml
+
+helm upgrade --install mobility-frontend k8s-manifests/mobility-frontend \
   -n miniproject --create-namespace \
   --atomic --cleanup-on-fail \
   -f secret-values.yaml
 ```
 
-> **주의:** `secret-values.yaml`은 `.gitignore`에 등록되어 있습니다.  
+> **주의:** `secret-values.yaml`은 Git에 커밋하지 않습니다. 레포에는 이 파일에 대한
+> `.gitignore` 항목이 없으므로(파일 자체가 없음), 로컬/서버 어디에도 커밋하지 않도록 각자 주의해야 합니다.
+> CI(Jenkins)에서는 Jenkins Credentials(`mobility-secret-values`, secret file)로 관리합니다.
 > 팀원 간 공유 시 Git 대신 안전한 별도 채널(Vault, 1Password 등)을 사용하세요.
 
 ---

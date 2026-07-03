@@ -32,9 +32,9 @@
 
 ```
 Dummy Car Server (FastAPI)
-    │  POST /api/query/telemetry
+    │  POST /api/telemetry/batch
     ▼
-[Command] Ingest API ──Kafka Produce──▶ car.telemetry.events
+[Command] Ingest API ──Kafka Produce(aiokafka)──▶ car.telemetry.events
                                               │
                     ┌─────────────────────────┴─────────────────────────┐
                     ▼                                                   ▼
