@@ -1,272 +1,168 @@
-# ☁️ Connected Car Telemetry
+# ☁️ Connected Car Telemetry Platform
 
-**현대오토에버 모빌리티스쿨 클라우드트랙 3기** 쿠버네티스 미니프로젝트 작업 공간입니다.
+> Kubernetes 위에서 CQRS 패턴으로 동작하는 커넥티드카 실시간 텔레메트리 플랫폼입니다.
+> 차량에서 발생하는 위치·속도·배터리 데이터를 Kafka로 수집하고, MongoDB(이력)와 Redis(최신 상태)로 나누어 처리·조회합니다.
 
-## 🗓️ 프로젝트 개요
-- **진행 기간:** 2026.02.24 ~ 2026.03.13 (약 3주)
-- **팀 구성:** 성윤, 중훈, 현준, 준태
-- **핵심 목표:** 애플리케이션에 CQRS 패턴을 적용하고, K8s 클러스터 환경에 안정적으로 배포 및 운영하기.
+[![Kubernetes](https://img.shields.io/badge/Kubernetes-326CE5?style=flat&logo=kubernetes&logoColor=white)]()
+[![Kafka](https://img.shields.io/badge/Kafka-231F20?style=flat&logo=apachekafka&logoColor=white)]()
+[![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat&logo=fastapi&logoColor=white)]()
+[![Helm](https://img.shields.io/badge/Helm-0F1689?style=flat&logo=helm&logoColor=white)]()
 
-<br>
+**진행 기간** 2026.02.24 ~ 2026.03.13 (3주) · **팀 구성** 4인 (현대오토에버 모빌리티 SW스쿨 클라우드트랙 3기)
+
+---
+
+## 📚 상세 개발 기록 (벨로그 시리즈)
+
+이 프로젝트를 만들며 겪은 설계 고민과 트러블슈팅을 5편의 시리즈로 정리했습니다. README에는 핵심만 요약했고, 각 단계의 자세한 원인 분석·해결 과정은 아래 링크에 담았습니다.
+
+| 편 | 제목 | 링크 |
+|---|---|---|
+| 1편 | 프로젝트 개요 및 CQRS 패턴 이해 | [바로가기](https://velog.io/@june21dev/1편-프로젝트-개요-및-CQRS-패턴-이해) |
+| 2편 | Kubernetes 배포 (Deployment/StatefulSet/Ingress/HPA/CronJob) | [바로가기](https://velog.io/@june21dev/K8s로-배우는-이벤트-기반-CQRS-패턴-실전-프로젝트-2편) |
+| 3편 | Helm Chart 도입 및 서비스별 분리 | [바로가기](https://velog.io/@june21dev/K8s로-배우는-이벤트-기반-CQRS-패턴-실전-프로젝트-3편) |
+| 4편 | 모니터링 (kube-prometheus-stack, Alerting) | [바로가기](https://velog.io/@june21dev/K8s로-배우는-이벤트-기반-CQRS-패턴-실전-프로젝트-4편) |
+| 5편 | Jenkins CI/CD + Harbor Registry | [바로가기](https://velog.io/@june21dev/K8s로-배우는-이벤트-기반-CQRS-패턴-실전-프로젝트-5편) |
+
+전체 시리즈: [velog.io/@june21dev/series](https://velog.io/@june21dev/series/현대오토에버-k8s-mini-project)
+
+---
+
+## 🏗️ 시스템 아키텍처
+
+```
+Dummy Car Server (FastAPI)
+    │  POST /api/query/telemetry
+    ▼
+[Command] Ingest API ──Kafka Produce──▶ car.telemetry.events
+                                              │
+                    ┌─────────────────────────┴─────────────────────────┐
+                    ▼                                                   ▼
+       [Command] MongoDB Consumer                          [Query] Redis Consumer
+                    │                                                   │
+                    ▼                                                   ▼
+              MongoDB (이력 영구저장, TTL 7일)              Redis (최신상태 캐시, TTL 60s)
+                                                                        │
+                                                          [Query] Query API (FastAPI)
+                                                                        │  GET /api/vehicles
+                                                                        ▼
+                                                          Frontend (React + Leaflet)
+```
+
+**왜 CQRS인가**: 하나의 Consumer가 MongoDB·Redis를 동시에 처리하는 구조를 초기에 검토했지만, 책임 분리 실패·장애 격리 실패·독립 스케일링 불가라는 4가지 문제를 발견하고 Command/Query Consumer를 완전히 분리했습니다. ([1편 참고](https://velog.io/@june21dev/1편-프로젝트-개요-및-CQRS-패턴-이해))
+
+---
 
 ## 🛠️ Tech Stack
 
 | 분류 | 기술 |
-| :--- | :--- |
-| **Infrastructure** | Kubernetes, Docker, Harbor Registry, Helm, NFS |
-| **Backend (Command)** | Python 3.11, FastAPI, kafka-python, pymongo |
-| **Backend (Query)** | Python 3.12, FastAPI, kafka-python, redis-py |
-| **Frontend** | React 19, TypeScript, Vite, Leaflet (react-leaflet) |
-| **Database** | MongoDB 7 (telemetry 이력), Redis 7 (차량 최신 상태 캐시) |
-| **Messaging** | Apache Kafka 3.9 (KRaft 모드, 주키퍼 없음) |
-| **CI/CD** | Jenkins, Helm |
-| **Monitoring** | Prometheus, Grafana, Alertmanager (kube-prometheus-stack) |
-| **Collaboration** | GitHub, Notion, JIRA / Slack |
+|---|---|
+| Backend | Python, FastAPI, kafka-python, pymongo, redis-py |
+| Frontend | React 19, TypeScript, Vite, Leaflet |
+| Messaging | Apache Kafka (KRaft 모드) |
+| Database | MongoDB 7, Redis 7 |
+| Infra | Kubernetes, Helm, Harbor Registry, NFS |
+| CI/CD | Jenkins |
+| Monitoring | Prometheus, Grafana, Alertmanager (kube-prometheus-stack) |
 
-<br>
+---
 
-## 🏗️ 시스템 아키텍처
+## 🧩 트러블슈팅 하이라이트
 
-### 전체 데이터 흐름
+실제로 부딪히고 해결한 문제들입니다. 전체 과정은 각 편 링크에 있습니다.
 
-```
-Dummy Car Server (Python/FastAPI)
-    │  POST /api/query/telemetry
-    ▼
-[Command] Ingest API (FastAPI)
-    │  Kafka Produce → car.telemetry.events
-    ▼
-Apache Kafka (KRaft)
-    ├──▶ [Command] MongoDB Consumer → MongoDB (telemetry_history 영구 저장)
-    └──▶ [Query]   Redis Consumer   → Redis   (vehicle:*:latest 캐시, TTL 60s)
-                                                    │
-                                          [Query] Query API (FastAPI)
-                                                    │  GET /api/vehicles
-                                                    ▼
-                                              Frontend (React + Leaflet)
-```
+<details>
+<summary><b>1. PV/PVC 충돌 → StatefulSet 전환</b></summary>
 
-### CQRS 패턴 적용
+Deployment + 고정 PVC 구조로 MongoDB를 운영하다 롤링 배포 시 `DBPathInUse` 오류로 CrashLoopBackOff 발생. 새 Pod가 기존 Pod 종료 전에 같은 데이터 디렉토리를 사용해 락 충돌이 원인이었습니다. MongoDB/Redis/Kafka 모두 StatefulSet + `volumeClaimTemplates` + Headless Service 구조로 전환해 구조적으로 해결했습니다.
+→ [2편 자세히 보기](https://velog.io/@june21dev/K8s로-배우는-이벤트-기반-CQRS-패턴-실전-프로젝트-2편)
+</details>
 
-| 구분 | 서비스 | 역할 |
-| :--- | :--- | :--- |
-| **Command** | `telemetry-ingest-api` | 차량 텔레메트리 수신 및 Kafka 발행 |
-| **Command** | `telemetry-mongo-consumer` | Kafka 이벤트 → MongoDB 영구 저장 |
-| **Query** | `mobility-query-api` | Redis 조회, 차량 목록/상세 API 제공 |
-| **Query** | `mobility-query-consumer` | Kafka 이벤트 → Redis 최신 상태 업데이트 |
+<details>
+<summary><b>2. Kafka Consumer Group 분리로 메시지 유실 방지</b></summary>
 
-<br>
+Command/Query Consumer가 동일한 `group_id`를 사용하면서 메시지가 양쪽에 분산 소비되어 유실되는 문제 발견. `KAFKA_GROUP_ID_COMMAND` / `KAFKA_GROUP_ID_QUERY`로 그룹을 분리하고 ConfigMap으로 중앙화했습니다.
+→ [1편 자세히 보기](https://velog.io/@june21dev/1편-프로젝트-개요-및-CQRS-패턴-이해)
+</details>
 
-## 🎯 핵심 구현 요구사항
+<details>
+<summary><b>3. Helm Chart 분리 시 Secret 중복 선언 문제</b></summary>
 
-- [x] **CQRS 패턴 적용:** Command(명령)와 Query(조회)의 책임 분리 및 아키텍처 설계
-- [x] **Dockerizing:** 애플리케이션 이미지 빌드 및 Harbor Registry 업로드
-- [x] **K8s 배포 (Deployment):** Helm Chart를 통한 파드(Pod) 배포 및 관리
-- [x] **외부 통신 (Service):** Ingress + NodePort를 활용한 외부 포트 노출
-- [x] **데이터 영속성 (Volume):** NFS PersistentVolume으로 MongoDB / Redis / Kafka 데이터 보존
-- [x] **설정 관리 (Config):** ConfigMap(비민감 설정), Secret(인증정보·API 키) 분리 관리
-- [x] **자동 스케일링 (HPA):** Command API / Query API CPU 기반 HorizontalPodAutoscaler
-- [x] **데이터 보존 정책 (CronJob):** MongoDB TTL 정리(15분마다), Redis 고아 키 정리(10분마다)
-- [x] **보안 강화:** MongoDB `--auth`, Redis `--requirepass`, VWorld API 키 nginx proxy_pass 처리
-- [x] **모니터링:** Prometheus + Grafana + Alertmanager, Discord 웹훅 알림
+단일 Chart를 4개(infra/command/query/frontend)로 쪼개는 작업을 팀원 주도로 진행하면서, 각 Chart의 `values.yaml`에 동일한 Secret이 중복 선언되는 문제가 발생했습니다. `_helpers.tpl`의 `sha256sum` 체크섬 패턴으로 Secret 변경 시 자동 롤링 업데이트가 트리거되도록 구조화해 해결했습니다.
+→ [3편 자세히 보기](https://velog.io/@june21dev/K8s로-배우는-이벤트-기반-CQRS-패턴-실전-프로젝트-3편)
+</details>
 
-<br>
+<details>
+<summary><b>4. Alertmanager 알림 폭탄 방지</b></summary>
 
-## 🌐 포트 및 인프라 컨벤션
+일시적 CPU 스파이크(HPA 스케일링 순간 등)에도 알림이 계속 발생하는 노이즈 문제. 모니터링을 맡은 팀원이 PrometheusRule에 `for` 조건(2~5분)을 추가해 지속되는 이상 상태만 알림 대상으로 걸러내고, Alertmanager `group_by`로 관련 알림을 하나로 묶어 Discord로 전송하도록 구성했습니다.
+→ [4편 자세히 보기](https://velog.io/@june21dev/K8s로-배우는-이벤트-기반-CQRS-패턴-실전-프로젝트-4편)
+</details>
 
-Ingress를 활용한 **단일 외부 진입점** 패턴을 적용하였으며, 내부 서비스는 ClusterIP를 통해 통신합니다.
+<details>
+<summary><b>5. GitHub App 인증 도입 중 Private Key 포맷 불일치</b></summary>
 
-| Service Name | Port (Type) | Description |
-| :--- | :--- | :--- |
-| **Ingress Controller** | `80/443` (LoadBalancer) | 외부 접속 통합 게이트웨이 |
-| **Frontend** | `30001` (NodePort) | 관제 웹 인터페이스 (직접 접속/테스트용) |
-| **Command API** | `80` (ClusterIP) | 텔레메트리 수신 (`POST /api/query/telemetry`) |
-| **Query API** | `80` (ClusterIP) | 차량 상태 조회 (`GET /api/vehicles`) |
-| **MongoDB** | `27017` (ClusterIP) | telemetry_history 영구 저장 |
-| **Redis** | `6379` (ClusterIP) | vehicle:*:latest 인메모리 캐시 |
-| **Kafka** | `9092` (ClusterIP) | Command-Query 데이터 동기화 |
+Jenkins-GitHub 연동에 개인 액세스 토큰 대신 GitHub App 방식(Contents/Metadata Read-only, Webhooks Read/Write 권한)을 채택했는데, GitHub이 발급하는 Private Key 포맷(PKCS#1)이 Jenkins가 요구하는 포맷(PKCS#8)과 달라 그대로는 Credentials 등록이 되지 않았습니다. 키 포맷을 변환해 Jenkins에 GitHub App 타입으로 정상 등록해 해결했습니다.
+→ [5편 자세히 보기](https://velog.io/@june21dev/K8s로-배우는-이벤트-기반-CQRS-패턴-실전-프로젝트-5편)
+</details>
 
-### Ingress 라우팅 규칙
+---
 
-| 경로 | 백엔드 서비스 |
-| :--- | :--- |
-| `/api/map/` | frontend-svc (nginx → VWorld proxy_pass) |
-| `/api/query/telemetry` | command-svc |
-| `/api/vehicles` | query-svc |
-| `/health`, `/api/health` | query-svc |
-| `/` | frontend-svc |
-
-> 💡 **VWorld API 키 보안:** 브라우저가 `/api/map/tiles/{z}/{y}/{x}` 로 요청하면 frontend nginx가 `${VWORLD_API_KEY}`를 주입해 VWorld로 프록시합니다. API 키는 네트워크 탭에 노출되지 않습니다.
-
-<br>
-
-## 📁 디렉토리 구조
-
-```text
-📦 K8s-Mini-Project
- ┣ 📂 k8s-manifests
- ┃  ┣ 📂 mobility-app          # Helm Chart (배포 핵심)
- ┃  ┃  ┣ 📂 templates
- ┃  ┃  ┃  ┣ command-deployment.yaml
- ┃  ┃  ┃  ┣ query-deployment.yaml
- ┃  ┃  ┃  ┣ frontend-deployment.yaml
- ┃  ┃  ┃  ┣ mongo.yaml          # StatefulSet + CronJob (TTL 정리)
- ┃  ┃  ┃  ┣ redis.yaml          # StatefulSet + CronJob (고아 키 정리)
- ┃  ┃  ┃  ┣ kafka.yaml          # StatefulSet (KRaft)
- ┃  ┃  ┃  ┣ ingress.yaml
- ┃  ┃  ┃  ┣ hpa.yaml
- ┃  ┃  ┃  ┣ secret.yaml
- ┃  ┃  ┃  └ configmap.yaml
- ┃  ┃  ┣ values.yaml            # 기본값 (이미지 태그 등)
- ┃  ┃  └ Chart.yaml
- ┃  ┣ nfs-storage.yaml          # PersistentVolume (NFS)
- ┃  ┣ mobility-alert-rules.yaml # PrometheusRule
- ┃  ┣ miniproject-servicemonitor.yaml
- ┃  ┣ miniproject-podmonitor.yaml
- ┃  ┣ monitoring-values.yaml    # kube-prometheus-stack Helm values
- ┃  └ mobility-monitoring-ingress.yaml
- ┣ 📂 src-command
- ┃  ┣ 📂 ingest                 # Ingest API (FastAPI, Kafka Producer)
- ┃  └ 📂 consumer               # MongoDB Consumer (kafka-python)
- ┣ 📂 src-query
- ┃  ┣ 📂 api                    # Query API (FastAPI, Redis)
- ┃  └ 📂 consumer               # Redis Consumer (kafka-python)
- ┣ 📂 dummy-data                # 차량 시뮬레이터 (FastAPI + httpx)
- ┣ 📂 frontend                  # React + Vite + Leaflet
- ┣ 📂 docs
- ┃  ┣ secret-setup.md           # Secret 설정 가이드
- ┃  └ deploy.sh                 # 수동 재배포 스크립트
- ┣ 📜 Jenkinsfile               # CI/CD 파이프라인
- ┣ 📜 docker-compose.yaml       # 로컬 개발 환경
- └ 📜 README.md
-```
-
-<br>
-
-## 🚀 배포
-
-### CI/CD (Jenkins)
-
-`Jenkinsfile`에 정의된 파이프라인이 자동으로 실행됩니다.
+## 🚀 CI/CD 파이프라인
 
 ```
-1. Checkout        - 소스 코드 체크아웃
-2. Set image tag   - {BUILD_NUMBER}-{git shortSHA} 로 이미지 태그 생성
-3. Docker Build & Push
-   - telemetry-ingest-api
-   - telemetry-mongo-consumer
-   - mobility-query-api
-   - mobility-query-consumer
-   - k8s-mini-frontend
-   → Harbor Registry (10.0.2.111:80/k8s-mini)
-4. Deploy to Kubernetes
-   - helm upgrade --install mobility-app
-   - --atomic --cleanup-on-fail
+Checkout → Set image tag(BUILD_NUMBER-shortSHA) → Docker Build & Push (5개 서비스)
+  → Prepare Registry Auth → Deploy to Kubernetes (StorageClass 자동감지 + 4개 Chart 순차 배포)
+  → Apply Monitoring Resources → Verify Workload Readiness
 ```
 
-### Helm 수동 배포
+- **StorageClass 3단계 자동 감지**: `nfs-storage` → 클러스터 기본 StorageClass → 임의 StorageClass 순으로 fallback, NFS 없는 환경에서도 파이프라인이 죽지 않도록 설계
+- **RESET_MINIPROJECT 파라미터**: 문제 발생 시 네임스페이스를 깨끗하게 초기화하고 재배포하는 옵션 제공
+- Harbor 프라이빗 레지스트리를 별도 VM으로 분리해, 클러스터 장애 시에도 이미지 자산을 안전하게 보존
 
-```bash
-# 시크릿 values 파일 준비 (docs/secret-setup.md 참고)
-helm upgrade --install mobility-app k8s-manifests/mobility-app \
-  -n miniproject --create-namespace \
-  --wait --timeout 10m --atomic \
-  -f secret-values.yaml
+---
+
+## 📊 모니터링
+
+kube-prometheus-stack(Prometheus + Grafana + Alertmanager)을 도입해 5가지 알림 규칙(Pod NotReady/NotRunning/High CPU/High Memory/재시작 과다)을 정의하고, Discord Webhook으로 실시간 알림을 받도록 구성했습니다.
+
+---
+
+## 🗂️ 프로젝트 구조
+
+```
+k8s-manifests/
+ ┣ mobility-infra/      # DB, 메시지 브로커, Secret/ConfigMap
+ ┣ mobility-command/    # Ingest API, MongoDB Consumer
+ ┣ mobility-query/      # Query API, Redis Consumer
+ ┣ mobility-frontend/   # React 대시보드
+ ┗ monitoring/          # ServiceMonitor, PodMonitor, PrometheusRule
+src-command/            # Command 서비스 소스
+src-query/              # Query 서비스 소스
+frontend/               # React 앱
+dummy-data/             # 가상 차량 데이터 생성기
+docs/                   # 배포/Secret 가이드
+Jenkinsfile             # CI/CD 파이프라인 정의
 ```
 
-### 로컬 개발 환경
+---
+
+## ⚙️ 로컬 실행
 
 ```bash
 docker compose up -d
 ```
 
-| 서비스 | 로컬 접속 주소 |
-| :--- | :--- |
+| 서비스 | 주소 |
+|---|---|
 | Ingest API | http://localhost:8080 |
 | Query API | http://localhost:8000 |
 | Frontend | http://localhost:3000 |
-| MongoDB | localhost:27017 |
-| Redis | localhost:6379 |
-| Kafka | localhost:9092 |
 
-<br>
+K8s 배포 방법은 [`docs/secret-setup.md`](./docs/secret-setup.md) 참고.
 
-## 🔒 Secret 관리
+---
 
-민감 정보는 `mobility-secret` K8s Secret으로 관리하며 `values.yaml`에 평문 저장하지 않습니다.
+## 👥 팀
 
-| 키 | 분류 | 설명 |
-| :--- | :--- | :--- |
-| `MONGO_INITDB_ROOT_USERNAME` | Secret | MongoDB root 계정 |
-| `MONGO_INITDB_ROOT_PASSWORD` | Secret | MongoDB root 비밀번호 |
-| `MONGO_URI` | Secret | 인증 포함 MongoDB URI |
-| `REDIS_PASSWORD` | Secret | Redis requirepass |
-| `VWORLD_API_KEY` | Secret | VWorld 지도 API 키 |
-
-> **주의:** `secret-values.yaml`은 절대 Git에 커밋하지 마세요.  
-> 상세 설정 방법은 `docs/secret-setup.md`를 참고하세요.
-
-<br>
-
-## 📊 모니터링
-
-kube-prometheus-stack을 활용하며 Ingress를 통해 접근합니다.
-
-| 서비스 | 경로 |
-| :--- | :--- |
-| Grafana | `/grafana` |
-| Prometheus | `/prometheus` |
-| Alertmanager | `/alertmanager` |
-
-### 알림 규칙 (`mobility-alert-rules.yaml`)
-
-| 알림명 | 조건 | 심각도 |
-| :--- | :--- | :--- |
-| MiniprojectPodNotReady | Pod Ready=false 2분 이상 | warning |
-| MiniprojectPodNotRunning | Pod Running 아님 3분 이상 | warning |
-| MiniprojectPodHighCPUUsage | CPU > 0.8 cores (5분 avg) | warning |
-| MiniprojectPodHighMemoryUsage | 메모리 > 700MB (5분 avg) | warning |
-| MiniprojectPodRestartingTooOften | 15분 내 재시작 3회 초과 | critical |
-
-알림은 **Discord 웹훅**으로 전송됩니다.
-
-<br>
-
-## 💾 데이터 보존 정책
-
-### MongoDB CronJob (매 15분)
-- `telemetry_history` 컬렉션에서 `MONGO_TTL_DAYS`(기본 7일) 이전 데이터 삭제
-- `created_at`, `received_at`, `_consumed_at` 필드 기준
-
-### Redis CronJob (매 10분)
-- `vehicle:*:latest` 키 중 TTL이 없는 고아 키(legacy 데이터) 자동 삭제
-
-<br>
-
-## 🚗 차량 시뮬레이터 (Dummy Data)
-
-`dummy-data/dummy_car_server.py`는 가상 차량 데이터를 생성해 Ingest API로 전송하는 FastAPI 서버입니다.
-
-```bash
-# 주요 환경변수
-INGEST_SERVER_URL=http://<ingest-api>/api/query/telemetry
-DUMMY_SEED_COUNT=100       # 생성할 차량 수
-INGEST_BURST_SIZE=100      # 한 주기에 보낼 요청 수
-INGEST_CONCURRENCY=50      # 동시 전송 상한
-INGEST_INTERVAL_MIN=0.5    # 전송 최소 간격(초)
-INGEST_INTERVAL_MAX=1.0    # 전송 최대 간격(초)
-```
-
-차량은 한국 주요 도시(서울, 부산, 대전 등 20개 앵커) 반경 내에서 DRIVE / IDLE / PARK / CHARGE 상태를 시뮬레이션하며 실시간 이동합니다.
-
-<br>
-
-## 🗃️ DB 볼륨 마운트 경로
-
-| DB | 컨테이너 내부 경로 | NFS 경로 |
-| :--- | :--- | :--- |
-| MongoDB | `/data/db` | `/srv/nfs/mongo` |
-| Redis | `/data` | `/srv/nfs/redis` |
-| Kafka | `/tmp/kraft-combined-logs` | `/srv/nfs/kafka` |
-
-NFS 서버: `10.0.2.100`
+4인 팀 프로젝트로 진행했습니다. CQRS 아키텍처 설계·Command/Query 핵심 서비스 구현·StatefulSet 장애 대응·CI/CD 파이프라인 구축을 맡았고, Harbor 인프라 구축·모니터링 알림 체계·Helm Chart 분리는 팀원들과 함께 진행했습니다.
